@@ -1,0 +1,64 @@
+name: Markdown heading numbers - Windows trial
+
+on:
+  push:
+    branches: [build/markdown-heading-numbers-trial]
+    paths:
+      - .github/workflows/trial-windows.yml
+      - trial/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Keep source line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - name: Install repository toolchain
+        run: |
+          rustup toolchain install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Test numbering and settings
+        run: |
+          cargo test --locked -p winc-preview -p winc-config heading_numbers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p winc-preview numbered_headings_and_contents_keep_the_original_targets_and_source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows x64 release
+        run: |
+          cargo build --release --locked -p winc -p winc-pty
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch console host
+        run: ./release/windows/conpty.ps1 -Destination target/release -Target x86_64-pc-windows-msvc
+      - name: Package portable trial
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = 'dist/Winc-heading-numbers-windows-x64'
+          New-Item -ItemType Directory -Force "$stage/data" | Out-Null
+          Copy-Item target/release/winc.exe,target/release/winc-pty.exe,target/release/conpty.dll,target/release/OpenConsole.exe $stage
+          Copy-Item LICENSE,NOTICE $stage
+          Copy-Item trial/demo.md,trial/README.txt,trial/Start-trial.cmd $stage
+          Copy-Item trial/config.json "$stage/data/config.json"
+          $compiler = rustc --version
+          @("Source: $env:GITHUB_SHA", "Feature commit: dd181fb3e426c2c560ca3a651d284b27755fda52", "Compiler: $compiler", "Run: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID") | Set-Content "$stage/BUILD.txt" -Encoding utf8
+          Get-FileHash "$stage/winc.exe" -Algorithm SHA256 | Format-List | Out-File "$stage/SHA256.txt"
+          "## Windows x64 trial`n`nDownload the artifact below. Extract it and double-click Start-trial.cmd.`n`nHeading numbers are enabled in the isolated portable configuration. This trial is unsigned and does not include WSL or remote-server packages." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Winc-heading-numbers-windows-x64
+          path: dist/Winc-heading-numbers-windows-x64/
+          if-no-files-found: error
+          retention-days: 14
